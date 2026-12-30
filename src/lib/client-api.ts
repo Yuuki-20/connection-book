@@ -3,7 +3,19 @@
 import { createClient } from "@/lib/supabase/browser";
 import { sha256Fallback } from "@/lib/client-crypto";
 
-export async function appFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+type FetchOptions = { timeoutMs?: number };
+
+export async function appFetch<T>(path: string, init: RequestInit = {}, options: FetchOptions = {}): Promise<T> {
+  const response = await authorizedFetch(path, init, options);
+  return await response.json().catch(() => ({})) as T;
+}
+
+/** 名刺画像など、JSON ではない中身を受け取る。 */
+export async function appFetchBlob(path: string, options: FetchOptions = { timeoutMs: 30_000 }): Promise<Blob> {
+  return (await authorizedFetch(path, {}, options)).blob();
+}
+
+async function authorizedFetch(path: string, init: RequestInit, { timeoutMs = 12_000 }: FetchOptions): Promise<Response> {
   const supabase = createClient();
   const { data: { session } } = await withTimeout(supabase.auth.getSession(), 8_000, "認証サーバーへの接続がタイムアウトしました。Supabase設定を確認してください。");
   if (!session) throw new Error("ログインが必要です。はじめる画面からログインしてください。");
@@ -11,7 +23,7 @@ export async function appFetch<T>(path: string, init: RequestInit = {}): Promise
   headers.set("Authorization", `Bearer ${session.access_token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetch(path, { ...init, headers, cache: "no-store", signal: controller.signal });
@@ -21,13 +33,13 @@ export async function appFetch<T>(path: string, init: RequestInit = {}): Promise
   } finally {
     clearTimeout(timeout);
   }
-  const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
     // オーナー認証が済んでいないときは、認証画面のあるホームへ戻す。
     if (payload.error === "owner_2fa_required" && typeof window !== "undefined" && window.location.pathname !== "/") window.location.assign("/");
     throw new Error(payload.message ?? errorMessage(payload.error, response.status));
   }
-  return payload as T;
+  return response;
 }
 
 async function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, message: string): Promise<T> {

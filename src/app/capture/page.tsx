@@ -2,11 +2,12 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertTriangle, ChevronRight, FilePenLine, Inbox, Mail, Zap } from "lucide-react";
+import { AlertTriangle, ChevronRight, FilePenLine, Images, Inbox, Mail, Zap } from "lucide-react";
+import { BatchCapture } from "@/components/batch-capture";
 import { CaptureWizard } from "@/components/capture-wizard";
 import { useAppData } from "@/lib/use-app-data";
 
-type CaptureMode = "quick" | "important" | "courtesy";
+type CaptureMode = "batch" | "quick" | "important" | "courtesy";
 
 function ModeSelector({ onSelect }: { onSelect: (mode: CaptureMode) => void }) {
   const state = useAppData<{ statusSummary: { undecided: number; overdue: number } }>("/api/app?view=bulletin");
@@ -45,6 +46,15 @@ function ModeSelector({ onSelect }: { onSelect: (mode: CaptureMode) => void }) {
       )}
 
       <section className="grid gap-3">
+        <button onClick={() => onSelect("batch")} className="card flex items-center gap-4 border-2 border-[#0b84d8] p-5 text-left transition hover:shadow-md">
+          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[#0b84d8] text-white"><Images size={24} /></span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-black">まとめて撮る（何枚でも）</h2>
+            <p className="mt-0.5 text-xs text-[#676f75]">名刺を並べて1枚の写真に。10枚以上もらったときはこちら。</p>
+          </div>
+          <ChevronRight size={18} className="shrink-0 text-[#676f75] opacity-50" />
+        </button>
+
         <button onClick={() => onSelect("quick")} className="card flex items-center gap-4 p-5 text-left transition hover:shadow-md">
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[#e6f4fd] text-[#0b84d8]"><Zap size={24} /></span>
           <div className="min-w-0 flex-1">
@@ -79,7 +89,7 @@ function ModeSelector({ onSelect }: { onSelect: (mode: CaptureMode) => void }) {
 function CapturePageInner() {
   const params = useSearchParams();
   // 「続けて撮影」など、URLでモードが決まっているときは選択画面を飛ばす。
-  const initial: CaptureMode | null = params.get("mode") === "quick" ? "quick" : params.get("classification") === "important" ? "important" : params.get("classification") === "courtesy" ? "courtesy" : null;
+  const initial: CaptureMode | null = params.get("mode") === "batch" ? "batch" : params.get("mode") === "quick" ? "quick" : params.get("classification") === "important" ? "important" : params.get("classification") === "courtesy" ? "courtesy" : null;
   const [mode, setMode] = useState<CaptureMode | null>(initial);
   const [round, setRound] = useState(0);
 
@@ -92,7 +102,9 @@ function CapturePageInner() {
       <button onClick={() => setMode(null)} className="mb-4 flex items-center gap-1 text-sm font-bold text-[#676f75] hover:text-[#39444b]">
         ← モード選択に戻る
       </button>
-      <CaptureWizard key={`${mode}-${round}`} captureMode={mode} onRestart={() => setRound((n) => n + 1)} />
+      {mode === "batch"
+        ? <BatchCapture key={`batch-${round}`} onRestart={() => setRound((n) => n + 1)} />
+        : <CaptureWizard key={`${mode}-${round}`} captureMode={mode} onRestart={() => setRound((n) => n + 1)} />}
     </div>
   );
 }

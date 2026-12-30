@@ -92,27 +92,35 @@ export async function POST(request: Request) {
     await supabase.from("audit_logs").insert([{club_id:member.club_id,actor_member_id:member.id,action:"classification_selected",entity_type:"contact",entity_id:contactId,metadata:{classification:input.classification}},{club_id:member.club_id,actor_member_id:member.id,action:input.ocrCorrected?"ocr_corrected":"ocr_confirmed",entity_type:"contact",entity_id:contactId,metadata:{}}]);
     const statuses = { drive: "pending", people: "pending" };
 
+    // 同じ人の名刺が何枚もあるとき、前の名刺の画像の記録を書き換えないよう、今回足した1行だけを更新する。
+    const card = await supabase.from("business_cards").select("id").eq("club_id", member.club_id).eq("contact_id", contactId).eq("captured_by", member.id).eq("image_sha256", input.imageSha256).order("captured_at", { ascending: false }).limit(1).maybeSingle();
+    if (card.error) console.error("business card row lookup failed", card.error);
+    const cardId = card.data?.id as string | undefined;
+    const updateCard = async (values: Record<string, unknown>) => { if (cardId) await supabase.from("business_cards").update(values).eq("club_id", member.club_id).eq("id", cardId); };
+
     // 名刺画像の保存先：組織Googleアカウントのドライブ（ドライブ許可あり）→ 旧来の共用設定 → どちらも無ければ保存しない（skipped）。
     const orgConnection = await supabase.from("organization_google_connections").select("encrypted_refresh_token, status, scopes").eq("club_id", member.club_id).maybeSingle();
     const orgDrive = orgConnection.data?.status === "active" && !isGoogleConnectionScopeMissing(orgConnection.data.scopes, DRIVE_FILE_SCOPE) ? orgConnection.data : null;
     const fileName = `${input.contact.name}_${new Date().toISOString().slice(0, 10)}_${image.name}`;
     if (!orgDrive && !isLegacyGoogleConfigured()) {
       statuses.drive = "skipped";
-      await supabase.from("business_cards").update({ drive_status: "skipped", drive_error: "画像の保存先（組織Googleアカウントのドライブ）が未接続です。" }).eq("club_id", member.club_id).eq("contact_id", contactId);
+      await updateCard({ drive_status: "skipped", drive_error: "画像の保存先（組織Googleアカウントのドライブ）が未接続です。" });
+    } else if (!cardId) {
+      statuses.drive = "failed";
     } else try {
-      await supabase.from("business_cards").update({ drive_status: "processing", drive_error: null }).eq("club_id", member.club_id).eq("contact_id", contactId);
+      await updateCard({ drive_status: "processing", drive_error: null });
       const buffer = Buffer.from(await image.arrayBuffer());
       const uploaded = orgDrive
         ? await uploadBusinessCardToOrganizationDrive({ refreshToken: decryptGoogleToken(orgDrive.encrypted_refresh_token), clubId: member.club_id, file: buffer, name: fileName, mimeType: image.type })
         : await uploadBusinessCard(buffer, fileName, image.type);
       await Promise.all([
-        supabase.from("business_cards").update({ image_google_file_id: uploaded.data.id, drive_status: "uploaded" }).eq("club_id", member.club_id).eq("contact_id", contactId),
+        updateCard({ image_google_file_id: uploaded.data.id, drive_status: "uploaded" }),
         supabase.from("google_files").insert({ club_id: member.club_id, contact_id: contactId, google_file_id: uploaded.data.id, kind: "business_card", name: uploaded.data.name ?? image.name, web_view_link: uploaded.data.webViewLink }),
       ]);
       statuses.drive = "uploaded";
     } catch (error) {
       const message = safeError(error); statuses.drive = "failed";
-      await supabase.from("business_cards").update({ drive_status: "failed", drive_error: message }).eq("club_id", member.club_id).eq("contact_id", contactId);
+      await updateCard({ drive_status: "failed", drive_error: message });
     }
 
     // Google連絡先への登録は旧来の共用設定があるときだけ（組織接続には連絡先の権限を付けていない）。
